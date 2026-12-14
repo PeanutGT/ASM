@@ -15,6 +15,7 @@ PLAYER_TWO          EQU 1
 FIRST_PLAYER        EQU PLAYER_TWO
 INITIAL_WALL_COUNT  EQU 10
 RUN_BOARD_TESTS     EQU 1
+RUN_PATH_TESTS      EQU RUN_BOARD_TESTS  ; 可單獨指定 1 或 0，獨立開關 BFS 測試
 
 IF BOARD_SIZE LT 3
     .ERR <Board must have at least three rows>
@@ -117,4 +118,7 @@ InitializeGame PROTO, pGame:PTR GameState
 DrawBoard      PROTO, pGame:PTR GameState
 IF RUN_BOARD_TESTS
     RunBoardTests PROTO
+ENDIF
+IF RUN_PATH_TESTS
+    RunPathTests PROTO
 ENDIF

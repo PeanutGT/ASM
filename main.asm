@@ -21,6 +21,9 @@ main PROC
 IF RUN_BOARD_TESTS
     call RunBoardTests
 ENDIF
+IF RUN_PATH_TESTS
+    call RunPathTests
+ENDIF
     call WaitMsg        ; 先等使用者按鍵，雙擊 exe 時視窗才不會關掉
     exit
 main ENDP
@@ -29,7 +32,7 @@ main ENDP
 ; Board、Player：棋盤資料與純查詢
 INCLUDE src\core\board.inc
 INCLUDE src\core\player.inc
-; Pathfinding、Rules：BFS 與動作驗證（後續階段）
+; Pathfinding、Rules：BFS 與動作驗證
 INCLUDE src\rules\path.inc
 INCLUDE src\rules\rules.inc
 ; GameManager：唯一能提交正式棋局變更的模組
@@ -39,6 +42,9 @@ INCLUDE src\ui\input.inc
 INCLUDE src\ui\render.inc
 IF RUN_BOARD_TESTS
     INCLUDE tests\board_tests.inc
+ENDIF
+IF RUN_PATH_TESTS
+    INCLUDE tests\path_tests.inc
 ENDIF
 
 END main

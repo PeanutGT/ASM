@@ -25,7 +25,7 @@
 | 範圍、方向、庫存 | 錨點不在 0–7、方向非 H/V、剩餘牆數為 0 |
 | 完全重疊 / 交叉 | 同錨點已有任何牆 |
 | 部分重疊 | 水平：(r,c−1) 或 (r,c+1) 已有 H。垂直：(r−1,c) 或 (r+1,c) 已有 V |
-| 路徑 | 在牆表**副本**上試放後，P1、P2 各跑一次 BFS，任一方到不了目標列就拒絕 |
+| 路徑 | 在牆表**副本**上試放後，依序查 P1、P2 的路徑，任一方到不了目標列就立即拒絕 |
 
 端點相接、L 型、T 型都合法。
 
@@ -64,7 +64,8 @@ GameState ENDS
 | `src/game/game.inc` | GameManager | 初始化、提交動作、換手、判勝、重開 |
 | `src/ui/input.inc` | Input | 按鍵 → 命令、游標 |
 | `src/ui/render.inc` | Renderer | 版面、座標換算、畫棋盤 / 牆 / 棋子 / 側欄 |
-| `tests/board_tests.inc` | 自測 | `RUN_BOARD_TESTS EQU 1` 時編進 `main.exe` |
+| `tests/board_tests.inc` | 棋盤和規則自測 | `RUN_BOARD_TESTS EQU 1` 時引入 |
+| `tests/path_tests.inc` | 獨立 BFS 自測 | `RUN_PATH_TESTS` 預設跟隨 `RUN_BOARD_TESTS`，可單獨啟用 |
 
 相依方向（只能由上往下呼叫）：
 
@@ -79,17 +80,58 @@ Main → Input / Renderer → Board（唯讀）
 - Pathfinding 忽略對手佔位（棋子會移動，牆不會）。
 - Input 只改介面狀態；Renderer 只讀。
 
-## 4. BFS（`HasPathToGoal`）
+## 4. BFS 路徑搜尋（Phase 4A）
 
-1. 清空 `visited[81]`，`head = tail = 0`。
-2. 起點標記後入列。
-3. `head < tail` 時取出；`IsGoalCell` 成立就回傳 1。
-4. 四方向呼叫 `GetOpenNeighbor`，跳過 `NO_CELL` 與已拜訪；**入列時就標記**，所以每格最多入列一次，`queue[81]` 夠用。
-5. 佇列用完回傳 0。
+`HasPathToGoal(pWalls:PTR BYTE, startCell:DWORD, playerId:DWORD)` 只讀呼叫端提供的 `WALL_COUNT` 個方向位元組，可傳入正式 `wallAt` 或候選副本。`EAX = 1` 表示能走到該玩家的目標列，`EAX = 0` 表示無路、空指標、格號或玩家代號越界。呼叫端負責提供有效且足夠長的牆表。
 
-時間 O(V + E)，空間 O(V)。放牆驗證時兩位玩家各跑一次，共用同一份副本。
+`ValidateWall` 在局部副本試放後，先檢查 P1，再檢查 P2。任一方無路即可提前回傳 `ERR_WALL_BLOCKS_PATH`，只有兩方都可達才回傳 `RESULT_OK`。搜尋不讀 `gameData`、`wallOwner` 或對手位置，不使用跳躍規則，也不扣牆或換手。
 
-介面固定：`HasPathToGoal(pWalls:PTR BYTE, startCell, playerId)`，EAX = 1/0，不寫牆表。
+```mermaid
+flowchart TD
+    A["檢查牆表、玩家與起點"] --> B{"輸入有效？"}
+    B -->|否| N["回傳 0"]
+    B -->|是| C["清空 visited，標記起點並入列，head = 0，tail = 1"]
+    C --> D{"head < tail？"}
+    D -->|否| N
+    D -->|是| E["取出 cellQueue 的隊首，head 加一"]
+    E --> F{"IsGoalCell 成立？"}
+    F -->|是| Y["回傳 1"]
+    F -->|否| G["從上方開始"]
+    G --> H["GetOpenNeighbor 查本方向"]
+    H --> I{"格號有效且未拜訪？"}
+    I -->|否| J{"還有其他方向？"}
+    I -->|是| K{"tail 小於容量？"}
+    K -->|否| N
+    K -->|是| L["標記、寫入隊尾、tail 加一"]
+    L --> J
+    J -->|是，切換方向| H
+    J -->|否| D
+```
+
+- 出列時使用 `IsGoalCell`。起點已在目標列時，第一次出列就成功。P1 的目標是第 8 列，P2 是第 0 列，欄號不限。
+- `GetOpenNeighbor` 經由 `IndexToCell`、`CellToIndex` 和 `IsWallBetween` 檢查四方向。以無號比較排除 `NO_CELL`，再以格號存取 `visited`。
+- 只有 `[head, tail)` 中的項目待處理。每次呼叫重設兩個索引和整張 `visited`，不讀先前的佇列內容。**入列就標記**，即使多條路通往同一格，該格也只會入列一次。
+- `0 ≤ head ≤ tail ≤ CELL_COUNT`。入列前檢查容量，當 `tail = 81` 時，最後寫入位置是 `cellQueue[80]`。防禦性容量檢查失敗時回傳 0。
+
+| 暫存器 | 用途 |
+|---|---|
+| EAX | 起點、鄰格查詢結果及最終布林值 |
+| EBX | 當前方向，從 `DIR_UP` 走到 `DIR_COUNT - 1` |
+| ESI | 目前出列的格號，四個方向都以此格為起點 |
+| EDI | 先指向 `visited` 供 `rep stosb` 清零，之後固定指向 `cellQueue` |
+| ECX | 清零的位元組數，或當下讀寫的佇列索引 |
+| EDX | 呼叫子程序時可改寫，不保存跨呼叫資料 |
+
+| 堆疊區域變數 | 型別 | 9 × 9 用量 |
+|---|---|---:|
+| `cellQueue` | `QUEUE_CAPACITY` 個 DWORD | 324 bytes |
+| `visited` | `VISITED_COUNT` 個 BYTE | 81 bytes |
+| `head`、`tail` | 兩個 DWORD | 8 bytes |
+| 合計 | 兩個陣列的容量均由 `CELL_COUNT` 推導 | **413 bytes** |
+
+資料合計 413 bytes，按 DWORD 對齊時預留 416 bytes。另有 `USES` 保存的 EBX、ESI、EDI 共 12 bytes，參數、返回位址、EBP 和內層呼叫另計。兩次搜尋依序執行，可重用同一段堆疊。`ValidateWall` 的候選牆表另外占 64 bytes，正式 `GameState` 仍是 148 bytes。
+
+每格只入列一次，每次出列最多檢查四個方向，時間為 **O(V + E)**，額外空間為 **O(V)**。V 是棋格數，E 是可通行的相鄰邊數。
 
 ## 4.1 Rules 介面
 
@@ -116,6 +158,7 @@ Main → Input / Renderer → Board（唯讀）
 |---|---|---|
 | 2 | 資料結構、棋盤查詢、靜態預覽、自測 | 已寫，未在 Windows 驗證 |
 | 3 | 移動、跳躍、換手、判勝 | Rules 已寫，未在 Windows 驗證；換手、判勝未開始 |
-| 4 | 放牆幾何、BFS、提交 | 幾何已寫，未在 Windows 驗證；BFS 為暫代（永遠回傳 1）；提交未開始 |
+| 4A | BFS 與候選牆路徑檢查 | 已實作，含獨立自測，待 Windows 驗收 |
+| 4B | 放牆幾何與正式提交 | 已有幾何檢查，正式提交未開始 |
 | 5 | 鍵盤、預覽、局部重畫 | 未開始 |
 | 6 | 選單、暫停、重開、結束畫面 | 未開始 |

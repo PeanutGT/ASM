@@ -13,11 +13,45 @@
   [PASS] Reset  [PASS] Cells  [PASS] Edges
   [PASS] Goal rows  [PASS] Wall spans  [PASS] Owners
   [PASS] Moves  [PASS] Jumps  [PASS] Walls
+  [PASS] BFS
 ```
 
-Moves、Jumps、Walls 自動跑下表的 T05–T08、T10–T12、T16（移動部分）、T24。T14、T15 要等 `HasPathToGoal` 實作後補進 `TestWalls`。
+Moves、Jumps、Walls 自動跑下表的 T05–T08、T10–T12、T16（移動部分）、T24。BFS 預設一併執行，包含 T14、T15 和 T16 的路徑判斷。
 
 失敗時在 `tests/board_tests.inc` 對應的 `xxxFailed` 標籤設中斷點，用 WinDbg 查暫存器。
+
+## BFS 獨立自測（Phase 4A）
+
+[tests/path_tests.inc](../tests/path_tests.inc) 不依賴 `board_tests.inc`。`RUN_PATH_TESTS` 預設跟隨 `RUN_BOARD_TESTS`。若只驗 BFS，在 `src/config.inc` 設 `RUN_BOARD_TESTS EQU 0`、`RUN_PATH_TESTS EQU 1`，再依上面步驟重新建置。完成後復原預設設定。兩者都為 0 時不引入任何測試。
+
+`RunPathTests` 顯示 `[PASS] BFS` 或 `[FAIL] BFS case N`。N 是第一個失敗的案例，WinDbg 可在 `pathsFailed` 讀 EBX 詳查。案例皆使用局部資料，B08 和 B12 刻意使用重疊牆來封住整排。
+
+| 案例 | 局面及操作 | 預期結果 |
+|---|---|---|
+| B01 空盤 | P1、P2 各從開局起點搜尋 | 兩次皆為 1 |
+| B02 起點即終點 | P1 從 (8,8)、P2 從 (0,0) 搜尋 | 第一次出列即回傳 1 |
+| B03 水平牆 | H(0,4) 擋住 P1 下方 | 仍可繞行，回傳 1 |
+| B04 垂直牆 | V(0,4) 擋住 P1 右方 | 仍可向下，回傳 1 |
+| B05 必須繞路 | P1 在 (1,0)，放 H(1,0)、V(1,1) | 須先回 row 0 再繞出，回傳 1 |
+| B06 唯一路徑／T16 | H(5,0)、V(6,0)，P1 在 (6,0)，P2 在 (7,0) | 可經 P2 所在格到 (8,0)，回傳 1 |
+| B07 完全包圍 | H(0,1)、V(1,1)、H(1,0)、V(0,0) 圍住 (1,1) | P1 從該格搜尋回傳 0 |
+| B08 目標列封閉 | H(7,c)，c 為 0–7，P1 由起點搜尋 | 走完上方 72 格仍無法進入 row 8，回傳 0 |
+| B09 僅 P1 可達／T15 | P2 在 (2,8)，H(2,7)、V(1,7)，試放 H(0,7) | P1 為 1、P2 為 0，拒絕候選 |
+| B10 僅 P2 可達／T14 | P1 在 (6,0)，H(5,0)、V(6,0)，試放 H(7,0) | P1 為 0、P2 為 1，拒絕候選 |
+| B11 每次重新初始化 | 同一起點交替傳入空表、B10 封閉表、空表 | 依序 1、0、1 |
+| B12 容量與索引邊界 | P2 從 80 搜尋。H(0,1) 至 H(0,7) 只留格號 0 可達，再加 H(0,0)。另傳入 81、`NO_CELL`、無效玩家或空指標 | 先為 1，封死後及無效輸入皆為 0。組譯期檢查兩個陣列容量都等於 `CELL_COUNT` |
+
+B09、B10 先呼叫 `TestPathCandidate`。它備份 `SIZEOF GameState` 個位元組，驗證 `ValidateWall` 回傳 `ERR_WALL_BLOCKS_PATH`，再逐位元組比較位置、庫存、回合和兩張牆表。接著在測試局面手動寫入該牆，直接檢查兩位玩家的搜尋結果。
+
+### 滿容量除錯驗收
+
+正常棋局遇到第一個終點就返回，B12 不保證用滿 81 格。要驗證最後一個槽位，可在 WinDbg 只對 B01 的第一次空盤搜尋進行以下檢查。
+
+1. 在 `HasPathToGoal` 中 `invoke IsGoalCell` 後面的 `test eax, eax` 設中斷點。每次停在此處時，暫時將 EAX 設為 0 再繼續，讓搜尋走完全圖。
+2. 在 `noPath` 返回前核對 `head = tail = 81`。`cellQueue[0..80]` 應各含一個不同格號，`visited[0..80]` 應全為 1。沒有寫入索引 81。
+3. 此次刻意抑制終點，B01 會失敗。取消中斷點並重新啟動才能記錄一般驗收結果。
+
+**Windows 實機狀態**　B01–B12、滿容量除錯和課程 ML／LINK 建置皆待驗證。
 
 ## 規則驗收案例（Phase 3–4 寫完後跑）
 

@@ -625,7 +625,7 @@ TestJumps ENDP
 ; 修改      : EAX、ECX、EDX、旗標，ESI、EDI 由 USES 保存
 ; 副作用    : 只使用局部棋局
 ; 演算法    : 逐一比對 ValidateWall 的結果碼，最後確認驗證沒有寫入棋局。
-;             路徑檢查（T14、T15）等 HasPathToGoal 實作後再補
+;             候選牆的路徑檢查（T14、T15）見獨立的 path_tests.inc
 ; ==================================================
 TestWalls PROC USES esi edi
     LOCAL fixture:GameState
